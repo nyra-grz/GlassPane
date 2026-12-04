@@ -6,23 +6,6 @@ using Microsoft.Win32;
 
 namespace GlassPane;
 
-internal sealed class DarkTrayColorTable : ProfessionalColorTable
-{
-    public override Color MenuBorder => Theme.WindowBorder;
-    public override Color MenuItemBorder => Theme.SurfaceHover;
-    public override Color MenuItemSelected => Theme.SurfaceHover;
-    public override Color MenuItemSelectedGradientBegin => Theme.SurfaceHover;
-    public override Color MenuItemSelectedGradientEnd => Theme.SurfaceHover;
-    public override Color MenuStripGradientBegin => Theme.TopBarBg;
-    public override Color MenuStripGradientEnd => Theme.TopBarBg;
-    public override Color ToolStripDropDownBackground => Theme.TopBarBg;
-    public override Color ImageMarginGradientBegin => Theme.TopBarBg;
-    public override Color ImageMarginGradientMiddle => Theme.TopBarBg;
-    public override Color ImageMarginGradientEnd => Theme.TopBarBg;
-    public override Color SeparatorDark => Theme.Divider;
-    public override Color SeparatorLight => Theme.Divider;
-}
-
 internal sealed class MainOverlayForm : Form
 {
     private const int HotkeyToggleId = 0x5101;
@@ -31,10 +14,6 @@ internal sealed class MainOverlayForm : Form
     private readonly uint _showMessageId;
     private readonly AppSettings _settings;
     private readonly ToolTip _toolTip = new();
-
-    private readonly NotifyIcon _trayIcon;
-    private readonly ContextMenuStrip _trayMenu;
-    private readonly ToolStripMenuItem _trayToggleItem;
 
     private readonly Panel _topBar;
     private readonly DragGripControl _dragGrip;
@@ -66,10 +45,11 @@ internal sealed class MainOverlayForm : Form
         get
         {
             var cp = base.CreateParams;
-            // WS_EX_TOOLWINDOW hides the window from Windows taskbar and Alt+Tab
-            // WS_EX_TOPMOST keeps it above all standard windows
-            cp.ExStyle |= NativeMethods.WS_EX_TOOLWINDOW | NativeMethods.WS_EX_TOPMOST;
-            cp.ExStyle &= ~NativeMethods.WS_EX_APPWINDOW;
+            // WS_MINIMIZEBOX lets a frameless window minimize/restore cleanly via taskbar & hotkey
+            cp.Style |= NativeMethods.WS_MINIMIZEBOX;
+            // Always show as a normal app in the Windows taskbar and stay above all windows
+            cp.ExStyle |= NativeMethods.WS_EX_APPWINDOW | NativeMethods.WS_EX_TOPMOST;
+            cp.ExStyle &= ~NativeMethods.WS_EX_TOOLWINDOW;
             return cp;
         }
     }
@@ -83,7 +63,7 @@ internal sealed class MainOverlayForm : Form
         Text = "GlassPane";
         Icon = LoadAppIcon();
         FormBorderStyle = FormBorderStyle.None;
-        ShowInTaskbar = false;
+        ShowInTaskbar = true;
         TopMost = true;
         MinimumSize = new Size(460, 320);
         BackColor = Theme.WindowBorder;
@@ -94,60 +74,6 @@ internal sealed class MainOverlayForm : Form
 
         ApplySavedWindowBounds();
         Opacity = _settings.OpacityPercent / 100.0;
-
-        // System Tray icon (the ONLY place where GlassPane can be exited, via left-click or right-click)
-        _trayMenu = new ContextMenuStrip
-        {
-            Renderer = new ToolStripProfessionalRenderer(new DarkTrayColorTable()),
-            ShowImageMargin = false,
-            BackColor = Theme.TopBarBg,
-            ForeColor = Theme.TextPrimary,
-            Font = new Font("Segoe UI", 9.0f)
-        };
-
-        _trayToggleItem = new ToolStripMenuItem
-        {
-            ForeColor = Theme.TextPrimary
-        };
-        _trayToggleItem.Click += (_, _) => ToggleVisibility();
-
-        var traySettingsItem = new ToolStripMenuItem("Einstellungen && Hotkeys …")
-        {
-            ForeColor = Theme.TextPrimary
-        };
-        traySettingsItem.Click += (_, _) =>
-        {
-            RevealWindow();
-            OpenSettingsDialog(isFirstRun: false);
-        };
-
-        var trayUpdateItem = new ToolStripMenuItem("Nach Updates suchen …")
-        {
-            ForeColor = Theme.TextPrimary
-        };
-        trayUpdateItem.Click += async (_, _) => await CheckForUpdatesAsync(silentIfUpToDate: false);
-
-        var trayExitItem = new ToolStripMenuItem("GlassPane beenden")
-        {
-            ForeColor = Color.FromArgb(245, 136, 142)
-        };
-        trayExitItem.Click += (_, _) => ExitApplication();
-
-        _trayMenu.Items.Add(_trayToggleItem);
-        _trayMenu.Items.Add(traySettingsItem);
-        _trayMenu.Items.Add(trayUpdateItem);
-        _trayMenu.Items.Add(new ToolStripSeparator());
-        _trayMenu.Items.Add(trayExitItem);
-
-        _trayIcon = new NotifyIcon
-        {
-            Icon = Icon ?? SystemIcons.Application,
-            Text = "GlassPane — Linksklick für Menü",
-            ContextMenuStrip = _trayMenu,
-            Visible = true
-        };
-        _trayIcon.MouseUp += OnTrayIconMouseUp;
-        UpdateTrayLabels();
 
         // Top control bar (doubles as drag handle + drag-and-drop target)
         _topBar = new Panel
@@ -261,7 +187,7 @@ internal sealed class MainOverlayForm : Form
         _hotkeyBadge.Click += (_, _) => OpenSettingsDialog(isFirstRun: false);
         _toolTip.SetToolTip(_hotkeyBadge, "Aktive Ein-/Ausblenden-Tastenkombi — Klicken zum Ändern");
 
-        // Settings gear button (intentionally NO close or minimize button on the window!)
+        // Settings gear button (intentionally NO close button on the overlay window; close directly via Taskbar)
         _settingsBtn = new ToolbarIconButton(ToolbarIconKind.Settings, "Einstellungen & Hotkeys");
         _settingsBtn.Click += (_, _) => OpenSettingsDialog(isFirstRun: false);
         _toolTip.SetToolTip(_settingsBtn, "Einstellungen & eigene Tastenkombination");
@@ -303,11 +229,11 @@ internal sealed class MainOverlayForm : Form
 
         LayoutTopBar();
 
-        // Always-on-top reinforcement timer (keeps overlay above other apps without stealing focus)
+        // Always-on-top reinforcement timer (only while not minimized/hidden)
         _topMostTimer = new System.Windows.Forms.Timer { Interval = 1200 };
         _topMostTimer.Tick += (_, _) =>
         {
-            if (Visible && !_dialogOpen && IsHandleCreated)
+            if (Visible && WindowState != FormWindowState.Minimized && !_dialogOpen && IsHandleCreated)
             {
                 EnsureTopMost(activate: false);
             }
@@ -323,7 +249,11 @@ internal sealed class MainOverlayForm : Form
         };
 
         Move += (_, _) => QueueSaveState();
-        Resize += (_, _) => QueueSaveState();
+        Resize += (_, _) =>
+        {
+            if (WindowState == FormWindowState.Normal)
+                QueueSaveState();
+        };
         DragEnter += OnDragEnterHandler;
         DragDrop += OnDragDropHandler;
 
@@ -331,6 +261,9 @@ internal sealed class MainOverlayForm : Form
 
         Shown += async (_, _) =>
         {
+            // Automatically remove any older GlassPane*.exe copies or leftover update downloads
+            _ = Task.Run(AutoUpdater.CleanupOldVersions);
+
             EnsureTopMost(activate: true);
             await InitializeBrowserAsync();
 
@@ -372,30 +305,6 @@ internal sealed class MainOverlayForm : Form
         }
 
         return SystemIcons.Application;
-    }
-
-    private void OnTrayIconMouseUp(object? sender, MouseEventArgs e)
-    {
-        // Open the tray menu on LEFT-click as requested (right-click also works via ContextMenuStrip)
-        if (e.Button == MouseButtons.Left)
-        {
-            UpdateTrayLabels();
-            if (IsHandleCreated)
-                NativeMethods.SetForegroundWindow(Handle);
-            _trayMenu.Show(Cursor.Position);
-        }
-        else if (e.Button == MouseButtons.Right)
-        {
-            UpdateTrayLabels();
-        }
-    }
-
-    private void UpdateTrayLabels()
-    {
-        var hotkeyText = _settings.ToggleHotkey.ToDisplayString(compact: true);
-        _trayToggleItem.Text = Visible
-            ? $"Fenster ausblenden ({hotkeyText})"
-            : $"Fenster einblenden ({hotkeyText})";
     }
 
     private void OnWindowsSessionEnding(object? sender, SessionEndingEventArgs e)
@@ -482,8 +391,8 @@ internal sealed class MainOverlayForm : Form
 
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
-        // Block accidental closing via Alt+F4 or external close; allow ONLY tray exit, update restart, or OS shutdown
-        if (!_allowExit && e.CloseReason == CloseReason.UserClosing)
+        // Block accidental Alt+F4 while allowing closing from the Windows Taskbar ("Fenster schließen")
+        if (!_allowExit && e.CloseReason == CloseReason.UserClosing && ModifierKeys.HasFlag(Keys.Alt))
         {
             e.Cancel = true;
             return;
@@ -494,17 +403,12 @@ internal sealed class MainOverlayForm : Form
         _saveDebounceTimer.Stop();
         UnregisterAllHotkeys();
         SaveCurrentState();
-
-        _trayIcon.Visible = false;
-        _trayIcon.Dispose();
-        _trayMenu.Dispose();
-
         base.OnFormClosing(e);
     }
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
-        // Block Alt+F4 completely so the window can only be dismissed via hotkey or exited via system tray
+        // Block Alt+F4 so closing happens intentionally via the Windows Taskbar
         if (!_allowExit && keyData == (Keys.Alt | Keys.F4))
             return true;
 
@@ -550,10 +454,11 @@ internal sealed class MainOverlayForm : Form
             }
         }
 
+        // Block Alt+F4 via SC_CLOSE while permitting Taskbar Close
         if (m.Msg == NativeMethods.WM_SYSCOMMAND && !_allowExit)
         {
             int cmd = m.WParam.ToInt32() & 0xFFF0;
-            if (cmd == NativeMethods.SC_CLOSE || cmd == NativeMethods.SC_MINIMIZE)
+            if (cmd == NativeMethods.SC_CLOSE && ModifierKeys.HasFlag(Keys.Alt))
             {
                 return;
             }
@@ -663,8 +568,7 @@ internal sealed class MainOverlayForm : Form
                 RecordAndPersistUrl(core.Source, saveImmediately: true);
             };
 
-            // Handle popups cleanly: OAuth login popups open in a shared-session topmost tool window
-            // (off the taskbar), while normal target="_blank" links stay inside GlassPane.
+            // Handle popups cleanly: OAuth login popups open in a shared-session topmost window
             core.NewWindowRequested += async (_, args) =>
             {
                 bool isAuthOrPopup =
@@ -988,11 +892,11 @@ internal sealed class MainOverlayForm : Form
         if (_dialogOpen)
             return;
 
-        if (Visible)
+        // Minimize instead of Hide so GlassPane ALWAYS remains visible and closeable in the Windows Taskbar
+        if (Visible && WindowState != FormWindowState.Minimized)
         {
             SaveCurrentState();
-            Hide();
-            UpdateTrayLabels();
+            WindowState = FormWindowState.Minimized;
         }
         else
         {
@@ -1009,7 +913,6 @@ internal sealed class MainOverlayForm : Form
             WindowState = FormWindowState.Normal;
 
         EnsureTopMost(activate: true);
-        UpdateTrayLabels();
     }
 
     private void EnsureTopMost(bool activate)
@@ -1056,14 +959,13 @@ internal sealed class MainOverlayForm : Form
             {
                 _hotkeyBadge.LabelText = _settings.ToggleHotkey.ToDisplayString(compact: true);
                 LayoutTopBar();
-                UpdateTrayLabels();
                 ApplyOpacity(_settings.OpacityPercent, persist: true);
             }
         }
         finally
         {
             _dialogOpen = false;
-            if (Visible && !_allowExit)
+            if (Visible && WindowState != FormWindowState.Minimized && !_allowExit)
             {
                 EnsureTopMost(activate: true);
             }
@@ -1112,7 +1014,6 @@ internal sealed class MainOverlayForm : Form
                 return;
             }
 
-            // Wait briefly if another modal dialog is currently open
             if (_dialogOpen)
                 return;
 
@@ -1126,7 +1027,7 @@ internal sealed class MainOverlayForm : Form
             finally
             {
                 _dialogOpen = false;
-                if (Visible && !_allowExit)
+                if (Visible && WindowState != FormWindowState.Minimized && !_allowExit)
                     EnsureTopMost(activate: true);
             }
         }
@@ -1168,7 +1069,6 @@ internal sealed class MainOverlayForm : Form
                 _settings.ToggleHotkey = fallback;
                 _hotkeyBadge.LabelText = fallback.ToDisplayString(compact: true);
                 LayoutTopBar();
-                UpdateTrayLabels();
                 error = null;
                 return true;
             }

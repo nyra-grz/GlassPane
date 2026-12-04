@@ -1,6 +1,6 @@
 # GlassPane
 
-Windows-Overlay-Browser (`GlassPane.exe`), der immer über allen anderen Fenstern bleibt, nicht in der Taskleiste erscheint, Logins (z. B. Google) und die letzte geöffnete URL dauerhaft speichert, frei transparent einstellbar ist, Drag & Drop unterstützt, beim Start automatisch nach Updates sucht und sich ausschließlich über das Symbol im Infobereich (Pfeil `^` in der Taskleiste) beenden lässt.
+Windows-Overlay-Browser (`GlassPane.exe`), der immer über allen anderen Fenstern bleibt, dauerhaft in der Windows-Taskleiste sichtbar & schließbar ist, Logins (z. B. Google) und die letzte geöffnete URL speichert, frei transparent einstellbar ist, Drag & Drop unterstützt, beim Start automatisch nach Updates sucht und alte Versionen selbstständig löscht.
 
 ## Ausführen (Windows 10 / 11, 64-Bit)
 
@@ -13,15 +13,14 @@ Windows-Overlay-Browser (`GlassPane.exe`), der immer über allen anderen Fenster
 ## Funktionen
 
 - **Immer im Vordergrund (Always on Top):** Bleibt über allen Fenstern sichtbar.
-- **Unsichtbar in der Taskleiste & Alt+Tab:** Kein Taskleisten-Eintrag (`WS_EX_TOOLWINDOW` + `ShowInTaskbar = false`).
-- **Beenden nur über den Infobereich (System Tray):** Kein Schließen-Button am Fenster, `Alt + F4` blockiert. Ein **Linksklick** (oder Rechtsklick) auf das GlassPane-Symbol im Infobereich (beim Pfeil `^` rechts in der Taskleiste) öffnet das Menü zum Beenden, Ein-/Ausblenden oder Update-Prüfen.
+- **Immer als App in der Taskleiste:** Auch wenn das Fenster per eigener Tastenkombination ausgeblendet (minimiert) wird, bleibt GlassPane in der normalen Taskleiste sichtbar und lässt sich dort jederzeit schließen oder wieder öffnen. Am Overlay-Fenster selbst gibt es keinen X-Button und `Alt + F4` ist blockiert.
 - **Letzte URL bleibt gespeichert:** Jede geöffnete URL (inkl. Single-Page-Apps wie YouTube, ChatGPT, Gmail) wird sofort gespeichert und beim nächsten Start automatisch wieder geöffnet.
-- **Dauerhafte Logins (inkl. Google):** Persistentes Chromium/Edge-WebView2-Profil unter `%LOCALAPPDATA%\GlassPane\WebView2Profile`. OAuth-Popups („Mit Google anmelden“) öffnen sich in einem eigenen Overlay-Fenster ohne Taskleisten-Eintrag.
+- **Dauerhafte Logins (inkl. Google):** Persistentes Chromium/Edge-WebView2-Profil unter `%LOCALAPPDATA%\GlassPane\WebView2Profile`. OAuth-Popups („Mit Google anmelden“) öffnen sich in einem eigenen Overlay-Fenster mit geteilter Session.
 - **Transparenz (15 % – 100 %):** Direkter Schieberegler in der oberen Leiste (auch per Mausrad oder `Strg + Alt + ↑ / ↓`).
 - **Drag & Drop:**
   - Fenster an der oberen Leiste frei verschieben und an allen Rändern/Ecken in der Größe ziehen.
   - Dateien, Bilder, PDFs und Links direkt in Websites oder auf die obere Leiste ziehen.
-- **Automatischer Updater:** Prüft bei jedem Start im Hintergrund auf neue GitHub-Releases, zeigt Release-Notes an und fragt, ob das Update direkt heruntergeladen, installiert und neu gestartet werden soll.
+- **Automatischer Updater & Selbst-Aufräumen:** Prüft bei jedem Start im Hintergrund auf neue GitHub-Releases, fragt vor der Installation, ersetzt die alte `GlassPane.exe` automatisch und löscht ältere `GlassPane*.exe`-Dateien sowie alte Update-Reste selbstständig.
 
 ## Selbst neu bauen
 

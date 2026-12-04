@@ -44,6 +44,93 @@ internal static class AutoUpdater
     public static string CurrentVersionString =>
         $"{CurrentVersion.Major}.{CurrentVersion.Minor}.{CurrentVersion.Build}";
 
+    /// <summary>
+    /// Automatically deletes leftover update downloads, temporary updater scripts,
+    /// and older GlassPane*.exe copies in the same directory so no old versions accumulate.
+    /// </summary>
+    public static void CleanupOldVersions()
+    {
+        try
+        {
+            var currentExe = Environment.ProcessPath;
+            var currentExeFull = string.IsNullOrWhiteSpace(currentExe) ? "" : Path.GetFullPath(currentExe);
+
+            // 1. Delete old downloaded update files in %LOCALAPPDATA%\GlassPane\Updates
+            var updatesDir = Path.Combine(AppSettings.DataDirectory, "Updates");
+            if (Directory.Exists(updatesDir))
+            {
+                foreach (var file in Directory.EnumerateFiles(updatesDir))
+                {
+                    if (string.Equals(Path.GetFullPath(file), currentExeFull, StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    TryDeleteFile(file);
+                }
+            }
+
+            // 2. Delete leftover temp updater PowerShell/CMD scripts
+            var tempDir = Path.GetTempPath();
+            if (Directory.Exists(tempDir))
+            {
+                foreach (var script in Directory.EnumerateFiles(tempDir, "GlassPane_Update_*.ps1"))
+                {
+                    TryDeleteFile(script);
+                }
+            }
+
+            // 3. Delete older GlassPane*.exe versions sitting next to the current executable
+            // (e.g. old GlassPane.exe or browser duplicates like "GlassPane (1).exe")
+            var currentDir = string.IsNullOrWhiteSpace(currentExeFull) ? null : Path.GetDirectoryName(currentExeFull);
+            if (!string.IsNullOrWhiteSpace(currentDir) && Directory.Exists(currentDir))
+            {
+                foreach (var candidate in Directory.EnumerateFiles(currentDir, "GlassPane*.exe"))
+                {
+                    var candidateFull = Path.GetFullPath(candidate);
+                    if (string.Equals(candidateFull, currentExeFull, StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    if (IsOlderGlassPaneBinary(candidateFull))
+                    {
+                        TryDeleteFile(candidateFull);
+                    }
+                }
+            }
+        }
+        catch
+        {
+            // Non-fatal cleanup
+        }
+    }
+
+    private static bool IsOlderGlassPaneBinary(string exePath)
+    {
+        try
+        {
+            var fvi = FileVersionInfo.GetVersionInfo(exePath);
+            if (!string.Equals(fvi.ProductName, "GlassPane", StringComparison.OrdinalIgnoreCase))
+                return false;
+
+            var fileVersion = new Version(fvi.FileMajorPart, fvi.FileMinorPart, Math.Max(0, fvi.FileBuildPart));
+            return fileVersion < CurrentVersion;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static void TryDeleteFile(string path)
+    {
+        try
+        {
+            File.Delete(path);
+        }
+        catch
+        {
+            // Ignore locked or protected files
+        }
+    }
+
     private static HttpClient CreateHttpClient()
     {
         var client = new HttpClient
@@ -201,11 +288,14 @@ internal static class AutoUpdater
 
         string Esc(string s) => s.Replace("'", "''");
 
+        var updatesDir = Path.Combine(AppSettings.DataDirectory, "Updates");
+
         var script = $$"""
             $ErrorActionPreference = 'SilentlyContinue'
             $oldPid = {{currentPid}}
             $src = '{{Esc(downloadedExePath)}}'
             $dst = '{{Esc(currentExePath)}}'
+            $updatesDir = '{{Esc(updatesDir)}}'
 
             try {
                 Wait-Process -Id $oldPid -Timeout 15
@@ -215,6 +305,9 @@ internal static class AutoUpdater
             $swapped = $false
             for ($i = 0; $i -lt 20; $i++) {
                 try {
+                    if (Test-Path -LiteralPath $dst) {
+                        Remove-Item -LiteralPath $dst -Force -ErrorAction Stop
+                    }
                     Move-Item -LiteralPath $src -Destination $dst -Force -ErrorAction Stop
                     $swapped = $true
                     break
@@ -224,6 +317,9 @@ internal static class AutoUpdater
             }
 
             if ($swapped) {
+                if (Test-Path -LiteralPath $updatesDir) {
+                    Get-ChildItem -LiteralPath $updatesDir -File | Remove-Item -Force
+                }
                 Start-Process -FilePath $dst
             } elseif (Test-Path -LiteralPath $src) {
                 Start-Process -FilePath $src

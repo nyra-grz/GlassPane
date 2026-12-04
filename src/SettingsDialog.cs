@@ -259,7 +259,7 @@ internal sealed class SettingsDialog : Form
         {
             var intro = new Label
             {
-                Text = "GlassPane bleibt über allen Fenstern und erscheint nicht in der Taskleiste. Lege jetzt deine eigene Tastenkombination fest, um das Fenster jederzeit aus- und wieder einzublenden.\n\nSchließen kannst du GlassPane ausschließlich über Linksklick auf das Symbol im Infobereich (Pfeil ^ in der Taskleiste).",
+                Text = "GlassPane bleibt über allen Fenstern sichtbar. Lege jetzt deine eigene Tastenkombination fest, um das Fenster jederzeit schnell aus- und wieder einzublenden.\n\nGlassPane bleibt immer in der Taskleiste sichtbar und kann dort direkt geschlossen werden.",
                 ForeColor = Theme.TextMuted,
                 Font = new Font("Segoe UI", 8.6f),
                 Location = new Point(22, y),
@@ -358,7 +358,7 @@ internal sealed class SettingsDialog : Form
 
             var trayHint = new Label
             {
-                Text = "Tipp: Komplett beenden geht nur per Linksklick auf das GlassPane-Symbol im Infobereich (Pfeil ^ rechts in der Taskleiste).",
+                Text = "GlassPane bleibt immer in der Taskleiste sichtbar und kann dort direkt geschlossen werden. Alte Versionen werden beim Update automatisch gelöscht.",
                 ForeColor = Theme.TextMuted,
                 Font = new Font("Segoe UI", 8.1f),
                 Location = new Point(22, y),
