@@ -199,7 +199,7 @@ internal sealed class OpacitySliderControl : Control
     private bool _hovered;
 
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
-    public int Minimum { get; set; } = 15;
+    public int Minimum { get; set; } = 5;
 
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public int Maximum { get; set; } = 100;

@@ -16,7 +16,7 @@ Windows-Overlay-Browser (`GlassPane.exe`), der immer über allen anderen Fenster
 - **Immer als App in der Taskleiste:** Auch wenn das Fenster per eigener Tastenkombination ausgeblendet (minimiert) wird, bleibt GlassPane in der normalen Taskleiste sichtbar und lässt sich dort jederzeit schließen oder wieder öffnen. Am Overlay-Fenster selbst gibt es keinen X-Button und `Alt + F4` ist blockiert.
 - **Letzte URL bleibt gespeichert:** Jede geöffnete URL (inkl. Single-Page-Apps wie YouTube, ChatGPT, Gmail) wird sofort gespeichert und beim nächsten Start automatisch wieder geöffnet.
 - **Dauerhafte Logins (inkl. Google):** Persistentes Chromium/Edge-WebView2-Profil unter `%LOCALAPPDATA%\GlassPane\WebView2Profile`. OAuth-Popups („Mit Google anmelden“) öffnen sich in einem eigenen Overlay-Fenster mit geteilter Session.
-- **Transparenz (15 % – 100 %):** Direkter Schieberegler in der oberen Leiste (auch per Mausrad oder `Strg + Alt + ↑ / ↓`).
+- **Transparenz (5 % – 100 %):** Direkter Schieberegler in der oberen Leiste (auch per Mausrad oder `Strg + Alt + ↑ / ↓`).
 - **Drag & Drop:**
   - Fenster an der oberen Leiste frei verschieben und an allen Rändern/Ecken in der Größe ziehen.
   - Dateien, Bilder, PDFs und Links direkt in Websites oder auf die obere Leiste ziehen.

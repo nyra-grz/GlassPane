@@ -801,7 +801,7 @@ internal sealed class MainOverlayForm : Form
 
     private void ApplyOpacity(int percent, bool persist)
     {
-        int clamped = Math.Clamp(percent, 15, 100);
+        int clamped = Math.Clamp(percent, 5, 100);
         _settings.OpacityPercent = clamped;
         Opacity = clamped / 100.0;
         if (_opacitySlider.Value != clamped)

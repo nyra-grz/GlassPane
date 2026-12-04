@@ -86,7 +86,7 @@ internal sealed class AppSettings
 
     public void Sanitize()
     {
-        OpacityPercent = Math.Clamp(OpacityPercent, 15, 100);
+        OpacityPercent = Math.Clamp(OpacityPercent, 5, 100);
         WindowWidth = Math.Clamp(WindowWidth, 420, 3840);
         WindowHeight = Math.Clamp(WindowHeight, 300, 2160);
 
