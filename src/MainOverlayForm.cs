@@ -1,18 +1,40 @@
 using System.Diagnostics;
+using System.Reflection;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
+using Microsoft.Win32;
 
 namespace GlassPane;
+
+internal sealed class DarkTrayColorTable : ProfessionalColorTable
+{
+    public override Color MenuBorder => Theme.WindowBorder;
+    public override Color MenuItemBorder => Theme.SurfaceHover;
+    public override Color MenuItemSelected => Theme.SurfaceHover;
+    public override Color MenuItemSelectedGradientBegin => Theme.SurfaceHover;
+    public override Color MenuItemSelectedGradientEnd => Theme.SurfaceHover;
+    public override Color MenuStripGradientBegin => Theme.TopBarBg;
+    public override Color MenuStripGradientEnd => Theme.TopBarBg;
+    public override Color ToolStripDropDownBackground => Theme.TopBarBg;
+    public override Color ImageMarginGradientBegin => Theme.TopBarBg;
+    public override Color ImageMarginGradientMiddle => Theme.TopBarBg;
+    public override Color ImageMarginGradientEnd => Theme.TopBarBg;
+    public override Color SeparatorDark => Theme.Divider;
+    public override Color SeparatorLight => Theme.Divider;
+}
 
 internal sealed class MainOverlayForm : Form
 {
     private const int HotkeyToggleId = 0x5101;
-    private const int HotkeyQuitId = 0x5102;
     private const int ResizeBorder = 6;
 
     private readonly uint _showMessageId;
     private readonly AppSettings _settings;
     private readonly ToolTip _toolTip = new();
+
+    private readonly NotifyIcon _trayIcon;
+    private readonly ContextMenuStrip _trayMenu;
+    private readonly ToolStripMenuItem _trayToggleItem;
 
     private readonly Panel _topBar;
     private readonly DragGripControl _dragGrip;
@@ -32,10 +54,12 @@ internal sealed class MainOverlayForm : Form
     private readonly System.Windows.Forms.Timer _saveDebounceTimer;
 
     private CoreWebView2Environment? _webViewEnvironment;
+    private string _lastValidUrl;
     private bool _allowExit;
     private bool _dialogOpen;
     private bool _isUpdatingUrlFromBrowser;
     private bool _isLoading;
+    private bool _checkingUpdate;
 
     protected override CreateParams CreateParams
     {
@@ -54,8 +78,10 @@ internal sealed class MainOverlayForm : Form
     {
         _showMessageId = showMessageId;
         _settings = AppSettings.Load();
+        _lastValidUrl = IsPersistableUrl(_settings.LastUrl) ? _settings.LastUrl : _settings.HomeUrl;
 
         Text = "GlassPane";
+        Icon = LoadAppIcon();
         FormBorderStyle = FormBorderStyle.None;
         ShowInTaskbar = false;
         TopMost = true;
@@ -68,6 +94,60 @@ internal sealed class MainOverlayForm : Form
 
         ApplySavedWindowBounds();
         Opacity = _settings.OpacityPercent / 100.0;
+
+        // System Tray icon (the ONLY place where GlassPane can be exited, via left-click or right-click)
+        _trayMenu = new ContextMenuStrip
+        {
+            Renderer = new ToolStripProfessionalRenderer(new DarkTrayColorTable()),
+            ShowImageMargin = false,
+            BackColor = Theme.TopBarBg,
+            ForeColor = Theme.TextPrimary,
+            Font = new Font("Segoe UI", 9.0f)
+        };
+
+        _trayToggleItem = new ToolStripMenuItem
+        {
+            ForeColor = Theme.TextPrimary
+        };
+        _trayToggleItem.Click += (_, _) => ToggleVisibility();
+
+        var traySettingsItem = new ToolStripMenuItem("Einstellungen && Hotkeys …")
+        {
+            ForeColor = Theme.TextPrimary
+        };
+        traySettingsItem.Click += (_, _) =>
+        {
+            RevealWindow();
+            OpenSettingsDialog(isFirstRun: false);
+        };
+
+        var trayUpdateItem = new ToolStripMenuItem("Nach Updates suchen …")
+        {
+            ForeColor = Theme.TextPrimary
+        };
+        trayUpdateItem.Click += async (_, _) => await CheckForUpdatesAsync(silentIfUpToDate: false);
+
+        var trayExitItem = new ToolStripMenuItem("GlassPane beenden")
+        {
+            ForeColor = Color.FromArgb(245, 136, 142)
+        };
+        trayExitItem.Click += (_, _) => ExitApplication();
+
+        _trayMenu.Items.Add(_trayToggleItem);
+        _trayMenu.Items.Add(traySettingsItem);
+        _trayMenu.Items.Add(trayUpdateItem);
+        _trayMenu.Items.Add(new ToolStripSeparator());
+        _trayMenu.Items.Add(trayExitItem);
+
+        _trayIcon = new NotifyIcon
+        {
+            Icon = Icon ?? SystemIcons.Application,
+            Text = "GlassPane — Linksklick für Menü",
+            ContextMenuStrip = _trayMenu,
+            Visible = true
+        };
+        _trayIcon.MouseUp += OnTrayIconMouseUp;
+        UpdateTrayLabels();
 
         // Top control bar (doubles as drag handle + drag-and-drop target)
         _topBar = new Panel
@@ -140,7 +220,7 @@ internal sealed class MainOverlayForm : Form
             BackColor = Theme.InputBg,
             ForeColor = Theme.TextPrimary,
             Font = new Font("Segoe UI", 9.0f),
-            Text = _settings.LastUrl,
+            Text = _lastValidUrl,
             AllowDrop = true
         };
         _urlBox.GotFocus += (_, _) =>
@@ -181,7 +261,7 @@ internal sealed class MainOverlayForm : Form
         _hotkeyBadge.Click += (_, _) => OpenSettingsDialog(isFirstRun: false);
         _toolTip.SetToolTip(_hotkeyBadge, "Aktive Ein-/Ausblenden-Tastenkombi — Klicken zum Ändern");
 
-        // Settings gear button (note: intentionally NO close or minimize button!)
+        // Settings gear button (intentionally NO close or minimize button on the window!)
         _settingsBtn = new ToolbarIconButton(ToolbarIconKind.Settings, "Einstellungen & Hotkeys");
         _settingsBtn.Click += (_, _) => OpenSettingsDialog(isFirstRun: false);
         _toolTip.SetToolTip(_settingsBtn, "Einstellungen & eigene Tastenkombination");
@@ -218,7 +298,6 @@ internal sealed class MainOverlayForm : Form
         };
         _browserHost.Controls.Add(_webView);
 
-        // Add fill first, then top bar (WinForms docking order)
         Controls.Add(_browserHost);
         Controls.Add(_topBar);
 
@@ -236,7 +315,7 @@ internal sealed class MainOverlayForm : Form
         _topMostTimer.Start();
 
         // Debounced settings persistence for resize/move/opacity drags
-        _saveDebounceTimer = new System.Windows.Forms.Timer { Interval = 450 };
+        _saveDebounceTimer = new System.Windows.Forms.Timer { Interval = 350 };
         _saveDebounceTimer.Tick += (_, _) =>
         {
             _saveDebounceTimer.Stop();
@@ -248,6 +327,8 @@ internal sealed class MainOverlayForm : Form
         DragEnter += OnDragEnterHandler;
         DragDrop += OnDragDropHandler;
 
+        SystemEvents.SessionEnding += OnWindowsSessionEnding;
+
         Shown += async (_, _) =>
         {
             EnsureTopMost(activate: true);
@@ -255,10 +336,71 @@ internal sealed class MainOverlayForm : Form
 
             if (!_settings.HasCompletedSetup)
             {
-                // Prompt user on first launch to choose their personal hide/show hotkey
                 OpenSettingsDialog(isFirstRun: true);
             }
+
+            // Check GitHub Releases for a newer version on every startup
+            _ = CheckForUpdatesAsync(silentIfUpToDate: true);
         };
+    }
+
+    private static Icon LoadAppIcon()
+    {
+        try
+        {
+            using var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("GlassPane.app.ico");
+            if (stream is not null)
+                return new Icon(stream);
+        }
+        catch
+        {
+            // Fall through to executable icon extraction
+        }
+
+        try
+        {
+            if (!string.IsNullOrWhiteSpace(Environment.ProcessPath))
+            {
+                var extracted = Icon.ExtractAssociatedIcon(Environment.ProcessPath);
+                if (extracted is not null)
+                    return extracted;
+            }
+        }
+        catch
+        {
+            // Fall back to system icon
+        }
+
+        return SystemIcons.Application;
+    }
+
+    private void OnTrayIconMouseUp(object? sender, MouseEventArgs e)
+    {
+        // Open the tray menu on LEFT-click as requested (right-click also works via ContextMenuStrip)
+        if (e.Button == MouseButtons.Left)
+        {
+            UpdateTrayLabels();
+            if (IsHandleCreated)
+                NativeMethods.SetForegroundWindow(Handle);
+            _trayMenu.Show(Cursor.Position);
+        }
+        else if (e.Button == MouseButtons.Right)
+        {
+            UpdateTrayLabels();
+        }
+    }
+
+    private void UpdateTrayLabels()
+    {
+        var hotkeyText = _settings.ToggleHotkey.ToDisplayString(compact: true);
+        _trayToggleItem.Text = Visible
+            ? $"Fenster ausblenden ({hotkeyText})"
+            : $"Fenster einblenden ({hotkeyText})";
+    }
+
+    private void OnWindowsSessionEnding(object? sender, SessionEndingEventArgs e)
+    {
+        SaveCurrentState();
     }
 
     private void ApplySavedWindowBounds()
@@ -340,23 +482,29 @@ internal sealed class MainOverlayForm : Form
 
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
-        // Prevent accidental closing via Alt+F4 or external user-close unless explicitly allowed
+        // Block accidental closing via Alt+F4 or external close; allow ONLY tray exit, update restart, or OS shutdown
         if (!_allowExit && e.CloseReason == CloseReason.UserClosing)
         {
             e.Cancel = true;
             return;
         }
 
+        SystemEvents.SessionEnding -= OnWindowsSessionEnding;
         _topMostTimer.Stop();
         _saveDebounceTimer.Stop();
         UnregisterAllHotkeys();
         SaveCurrentState();
+
+        _trayIcon.Visible = false;
+        _trayIcon.Dispose();
+        _trayMenu.Dispose();
+
         base.OnFormClosing(e);
     }
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
-        // Block Alt+F4 completely so the window can only be dismissed with the user's custom hotkey
+        // Block Alt+F4 completely so the window can only be dismissed via hotkey or exited via system tray
         if (!_allowExit && keyData == (Keys.Alt | Keys.F4))
             return true;
 
@@ -398,12 +546,6 @@ internal sealed class MainOverlayForm : Form
             if (id == HotkeyToggleId)
             {
                 ToggleVisibility();
-                return;
-            }
-
-            if (id == HotkeyQuitId)
-            {
-                ExitApplication();
                 return;
             }
         }
@@ -498,25 +640,28 @@ internal sealed class MainOverlayForm : Form
             core.NavigationStarting += (_, args) =>
             {
                 _isLoading = true;
-                UpdateUrlDisplay(args.Uri);
+                RecordAndPersistUrl(args.Uri, saveImmediately: false);
             };
 
             core.NavigationCompleted += (_, _) =>
             {
                 _isLoading = false;
                 UpdateNavButtons();
-                UpdateUrlDisplay(core.Source);
-                QueueSaveState();
+                RecordAndPersistUrl(core.Source, saveImmediately: true);
             };
 
             core.SourceChanged += (_, _) =>
             {
                 UpdateNavButtons();
-                UpdateUrlDisplay(core.Source);
-                QueueSaveState();
+                RecordAndPersistUrl(core.Source, saveImmediately: true);
             };
 
-            core.HistoryChanged += (_, _) => UpdateNavButtons();
+            // Critical for Single-Page Apps (YouTube, ChatGPT, Gmail, etc.) that update URL via History API
+            core.HistoryChanged += (_, _) =>
+            {
+                UpdateNavButtons();
+                RecordAndPersistUrl(core.Source, saveImmediately: true);
+            };
 
             // Handle popups cleanly: OAuth login popups open in a shared-session topmost tool window
             // (off the taskbar), while normal target="_blank" links stay inside GlassPane.
@@ -560,7 +705,9 @@ internal sealed class MainOverlayForm : Form
                 }
             };
 
-            NavigateToInput(_settings.LastUrl);
+            // Restore the exact last URL from the previous session
+            var initialUrl = IsPersistableUrl(_lastValidUrl) ? _lastValidUrl : _settings.HomeUrl;
+            NavigateToInput(initialUrl);
         }
         catch (WebView2RuntimeNotFoundException)
         {
@@ -569,6 +716,35 @@ internal sealed class MainOverlayForm : Form
         catch (Exception ex)
         {
             ShowBrowserErrorFallback(ex.Message);
+        }
+    }
+
+    private static bool IsPersistableUrl(string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url))
+            return false;
+
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
+            return false;
+
+        return uri.Scheme is "http" or "https" or "file";
+    }
+
+    private void RecordAndPersistUrl(string? url, bool saveImmediately)
+    {
+        UpdateUrlDisplay(url);
+
+        if (!IsPersistableUrl(url))
+            return;
+
+        if (!string.Equals(_lastValidUrl, url, StringComparison.Ordinal))
+        {
+            _lastValidUrl = url!;
+            _settings.LastUrl = _lastValidUrl;
+            if (saveImmediately)
+                SaveCurrentState();
+            else
+                QueueSaveState();
         }
     }
 
@@ -687,6 +863,7 @@ internal sealed class MainOverlayForm : Form
 
         try
         {
+            RecordAndPersistUrl(targetUrl, saveImmediately: true);
             _webView.CoreWebView2.Navigate(targetUrl);
         }
         catch
@@ -815,6 +992,7 @@ internal sealed class MainOverlayForm : Form
         {
             SaveCurrentState();
             Hide();
+            UpdateTrayLabels();
         }
         else
         {
@@ -831,6 +1009,7 @@ internal sealed class MainOverlayForm : Form
             WindowState = FormWindowState.Normal;
 
         EnsureTopMost(activate: true);
+        UpdateTrayLabels();
     }
 
     private void EnsureTopMost(bool activate)
@@ -854,7 +1033,6 @@ internal sealed class MainOverlayForm : Form
         if (_dialogOpen) return;
         _dialogOpen = true;
 
-        // Temporarily unregister global hotkeys while user records a new combination
         UnregisterAllHotkeys();
 
         var previousOpacity = _settings.OpacityPercent;
@@ -863,15 +1041,14 @@ internal sealed class MainOverlayForm : Form
             using var dialog = new SettingsDialog(
                 _settings,
                 isFirstRun,
-                ValidateAndRegisterHotkeys,
+                ValidateAndRegisterHotkey,
                 previewOpacity => ApplyOpacity(previewOpacity, persist: false),
                 ClearBrowserDataAsync,
-                ExitApplication);
+                () => _ = CheckForUpdatesAsync(silentIfUpToDate: false));
 
             var result = dialog.ShowDialog(this);
             if (result != DialogResult.OK)
             {
-                // Restore previous opacity and hotkeys if user canceled
                 ApplyOpacity(previousOpacity, persist: false);
                 RegisterConfiguredHotkeys(out _);
             }
@@ -879,6 +1056,7 @@ internal sealed class MainOverlayForm : Form
             {
                 _hotkeyBadge.LabelText = _settings.ToggleHotkey.ToDisplayString(compact: true);
                 LayoutTopBar();
+                UpdateTrayLabels();
                 ApplyOpacity(_settings.OpacityPercent, persist: true);
             }
         }
@@ -892,7 +1070,73 @@ internal sealed class MainOverlayForm : Form
         }
     }
 
-    private string? ValidateAndRegisterHotkeys(HotkeyConfig toggle, HotkeyConfig? quit)
+    private async Task CheckForUpdatesAsync(bool silentIfUpToDate)
+    {
+        if (_checkingUpdate || IsDisposed)
+            return;
+
+        _checkingUpdate = true;
+        try
+        {
+            var result = await AutoUpdater.CheckForUpdateAsync();
+            if (IsDisposed || _allowExit)
+                return;
+
+            if (!result.Success)
+            {
+                if (!silentIfUpToDate)
+                {
+                    RevealWindow();
+                    MessageBox.Show(
+                        this,
+                        result.ErrorMessage ?? "Update-Prüfung fehlgeschlagen.",
+                        "GlassPane Updater",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Warning);
+                }
+                return;
+            }
+
+            if (result.AvailableUpdate is null)
+            {
+                if (!silentIfUpToDate)
+                {
+                    RevealWindow();
+                    MessageBox.Show(
+                        this,
+                        $"Du verwendest bereits die neueste Version von GlassPane (v{AutoUpdater.CurrentVersionString}).",
+                        "GlassPane Updater",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Information);
+                }
+                return;
+            }
+
+            // Wait briefly if another modal dialog is currently open
+            if (_dialogOpen)
+                return;
+
+            _dialogOpen = true;
+            try
+            {
+                RevealWindow();
+                using var dialog = new UpdateDialog(result.AvailableUpdate, ExitApplication);
+                dialog.ShowDialog(this);
+            }
+            finally
+            {
+                _dialogOpen = false;
+                if (Visible && !_allowExit)
+                    EnsureTopMost(activate: true);
+            }
+        }
+        finally
+        {
+            _checkingUpdate = false;
+        }
+    }
+
+    private string? ValidateAndRegisterHotkey(HotkeyConfig toggle)
     {
         UnregisterAllHotkeys();
 
@@ -905,29 +1149,13 @@ internal sealed class MainOverlayForm : Form
             return $"Die Tastenkombination „{toggle.ToDisplayString()}“ wird bereits von Windows oder einer anderen App verwendet. Bitte wähle eine andere.";
         }
 
-        if (quit is not null && quit.IsSet)
-        {
-            if (!NativeMethods.RegisterHotKey(
-                Handle,
-                HotkeyQuitId,
-                quit.Modifiers | NativeMethods.MOD_NOREPEAT,
-                (uint)quit.KeyCode))
-            {
-                NativeMethods.UnregisterHotKey(Handle, HotkeyToggleId);
-                return $"Die Beenden-Tastenkombination „{quit.ToDisplayString()}“ ist bereits belegt. Bitte wähle eine andere oder leere sie.";
-            }
-        }
-
         return null;
     }
 
     private bool RegisterConfiguredHotkeys(out string? error)
     {
-        error = ValidateAndRegisterHotkeys(
-            _settings.ToggleHotkey,
-            _settings.QuitHotkey.IsSet ? _settings.QuitHotkey : null);
+        error = ValidateAndRegisterHotkey(_settings.ToggleHotkey);
 
-        // If default toggle hotkey was already taken on first boot, try fallback Ctrl+Alt+G
         if (error is not null && !_settings.HasCompletedSetup)
         {
             var fallback = new HotkeyConfig
@@ -935,12 +1163,12 @@ internal sealed class MainOverlayForm : Form
                 Modifiers = NativeMethods.MOD_CONTROL | NativeMethods.MOD_ALT,
                 KeyCode = (int)Keys.G
             };
-            if (ValidateAndRegisterHotkeys(fallback, null) is null)
+            if (ValidateAndRegisterHotkey(fallback) is null)
             {
                 _settings.ToggleHotkey = fallback;
-                _settings.QuitHotkey = new HotkeyConfig();
                 _hotkeyBadge.LabelText = fallback.ToDisplayString(compact: true);
                 LayoutTopBar();
+                UpdateTrayLabels();
                 error = null;
                 return true;
             }
@@ -953,7 +1181,6 @@ internal sealed class MainOverlayForm : Form
     {
         if (!IsHandleCreated) return;
         NativeMethods.UnregisterHotKey(Handle, HotkeyToggleId);
-        NativeMethods.UnregisterHotKey(Handle, HotkeyQuitId);
     }
 
     private async void ClearBrowserDataAsync()
@@ -1003,11 +1230,15 @@ internal sealed class MainOverlayForm : Form
             _settings.WindowHeight = Size.Height;
         }
 
-        var currentUrl = _webView.CoreWebView2?.Source;
-        if (!string.IsNullOrWhiteSpace(currentUrl)
-            && !currentUrl.StartsWith("about:", StringComparison.OrdinalIgnoreCase))
+        var liveUrl = _webView.CoreWebView2?.Source;
+        if (IsPersistableUrl(liveUrl))
         {
-            _settings.LastUrl = currentUrl;
+            _lastValidUrl = liveUrl!;
+        }
+
+        if (IsPersistableUrl(_lastValidUrl))
+        {
+            _settings.LastUrl = _lastValidUrl;
         }
 
         _settings.Save();

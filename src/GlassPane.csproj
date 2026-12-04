@@ -13,7 +13,9 @@
     <Product>GlassPane</Product>
     <Company>GlassPane</Company>
     <Description>Always-on-top transparent overlay browser with persistent logins and custom global hotkeys</Description>
-    <Version>1.0.0</Version>
+    <Version>1.1.0</Version>
+    <AssemblyVersion>1.1.0.0</AssemblyVersion>
+    <FileVersion>1.1.0.0</FileVersion>
 
     <ApplicationIcon>app.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
@@ -31,6 +33,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <EmbeddedResource Include="app.ico" LogicalName="GlassPane.app.ico" />
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.2903.40" />
   </ItemGroup>
 

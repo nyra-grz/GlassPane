@@ -108,11 +108,9 @@ internal sealed class HotkeyRecorderBox : Control
 
         var keyCode = keyData & Keys.KeyCode;
 
-        // Ignore bare modifier presses until a main key is pressed
         if (NativeMethods.IsModifierOnlyKey(keyCode))
             return true;
 
-        // Bare Escape cancels recording
         if (keyCode == Keys.Escape && (keyData & Keys.Modifiers) == Keys.None)
         {
             StopRecording();
@@ -124,12 +122,12 @@ internal sealed class HotkeyRecorderBox : Control
         if ((keyData & Keys.Alt) != 0) mods |= NativeMethods.MOD_ALT;
         if ((keyData & Keys.Shift) != 0) mods |= NativeMethods.MOD_SHIFT;
 
-        // Require at least one modifier unless it's a function/special key (F1-F24, Pause, Insert, etc.)
         if (mods == NativeMethods.MOD_NONE && !NativeMethods.IsFunctionOrSpecialStandaloneKey(keyCode))
-        {
-            // Keep waiting; user needs a modifier like Strg/Alt/Umschalt + key, or a Function key (F1-F12)
             return true;
-        }
+
+        // Disallow Alt+F4 as custom hotkey
+        if (mods == NativeMethods.MOD_ALT && keyCode == Keys.F4)
+            return true;
 
         _value = new HotkeyConfig
         {
@@ -160,7 +158,7 @@ internal sealed class HotkeyRecorderBox : Control
 
         string display = _recording
             ? "Tastenkombination drücken … (Esc = Abbruch)"
-            : (_value.IsSet ? _value.ToDisplayString(compact: false) : "Deaktiviert (Klicken zum Festlegen)");
+            : (_value.IsSet ? _value.ToDisplayString(compact: false) : "Nicht festgelegt");
 
         Color textColor = _recording
             ? Theme.AccentHover
@@ -181,13 +179,12 @@ internal sealed class SettingsDialog : Form
 {
     private readonly AppSettings _settings;
     private readonly bool _isFirstRun;
-    private readonly Func<HotkeyConfig, HotkeyConfig?, string?> _validateAndApplyHotkeys;
+    private readonly Func<HotkeyConfig, string?> _validateAndApplyHotkey;
     private readonly Action<int> _onOpacityPreview;
     private readonly Action _onClearBrowserData;
-    private readonly Action _onRequestQuit;
+    private readonly Action _onCheckForUpdates;
 
     private readonly HotkeyRecorderBox _toggleRecorder;
-    private readonly HotkeyRecorderBox _quitRecorder;
     private readonly TextBox _homeUrlInput;
     private readonly OpacitySliderControl _opacitySlider;
     private readonly Label _errorLabel;
@@ -206,17 +203,17 @@ internal sealed class SettingsDialog : Form
     public SettingsDialog(
         AppSettings settings,
         bool isFirstRun,
-        Func<HotkeyConfig, HotkeyConfig?, string?> validateAndApplyHotkeys,
+        Func<HotkeyConfig, string?> validateAndApplyHotkey,
         Action<int> onOpacityPreview,
         Action onClearBrowserData,
-        Action onRequestQuit)
+        Action onCheckForUpdates)
     {
         _settings = settings;
         _isFirstRun = isFirstRun;
-        _validateAndApplyHotkeys = validateAndApplyHotkeys;
+        _validateAndApplyHotkey = validateAndApplyHotkey;
         _onOpacityPreview = onOpacityPreview;
         _onClearBrowserData = onClearBrowserData;
-        _onRequestQuit = onRequestQuit;
+        _onCheckForUpdates = onCheckForUpdates;
 
         FormBorderStyle = FormBorderStyle.None;
         StartPosition = FormStartPosition.CenterParent;
@@ -225,10 +222,9 @@ internal sealed class SettingsDialog : Form
         BackColor = Theme.TopBarBg;
         ForeColor = Theme.TextPrimary;
         Font = new Font("Segoe UI", 9.0f);
-        ClientSize = new Size(460, isFirstRun ? 355 : 495);
+        ClientSize = new Size(460, isFirstRun ? 320 : 445);
         KeyPreview = false;
 
-        // Drag header bar
         var header = new Panel
         {
             Dock = DockStyle.Top,
@@ -236,37 +232,24 @@ internal sealed class SettingsDialog : Form
             BackColor = Color.FromArgb(24, 28, 36),
             Padding = new Padding(18, 0, 14, 0)
         };
-        header.MouseDown += (_, e) =>
-        {
-            if (e.Button == MouseButtons.Left)
-            {
-                NativeMethods.ReleaseCapture();
-                NativeMethods.SendMessage(Handle, NativeMethods.WM_NCLBUTTONDOWN, new IntPtr(NativeMethods.HTCAPTION), IntPtr.Zero);
-            }
-        };
+        header.MouseDown += DragHeader;
 
         var titleLabel = new Label
         {
-            Text = isFirstRun ? "Willkommen bei GlassPane" : "GlassPane — Einstellungen & Hotkeys",
-            Font = new Font("Segoe UI Semibold", 10.5f),
+            Text = isFirstRun
+                ? "Willkommen bei GlassPane"
+                : $"GlassPane v{AutoUpdater.CurrentVersionString} — Einstellungen",
+            Font = new Font("Segoe UI Semibold", 10.3f),
             ForeColor = Theme.TextPrimary,
             Dock = DockStyle.Fill,
             TextAlign = ContentAlignment.MiddleLeft
         };
-        titleLabel.MouseDown += (_, e) =>
-        {
-            if (e.Button == MouseButtons.Left)
-            {
-                NativeMethods.ReleaseCapture();
-                NativeMethods.SendMessage(Handle, NativeMethods.WM_NCLBUTTONDOWN, new IntPtr(NativeMethods.HTCAPTION), IntPtr.Zero);
-            }
-        };
+        titleLabel.MouseDown += DragHeader;
         header.Controls.Add(titleLabel);
 
         var body = new Panel
         {
             Dock = DockStyle.Fill,
-            Padding = new Padding(22, 16, 22, 16),
             BackColor = Theme.TopBarBg
         };
 
@@ -276,20 +259,20 @@ internal sealed class SettingsDialog : Form
         {
             var intro = new Label
             {
-                Text = "GlassPane bleibt über allen Fenstern und erscheint nicht in der Taskleiste. Lege jetzt deine eigene Tastenkombination fest, um das Fenster jederzeit aus- und wieder einzublenden.",
+                Text = "GlassPane bleibt über allen Fenstern und erscheint nicht in der Taskleiste. Lege jetzt deine eigene Tastenkombination fest, um das Fenster jederzeit aus- und wieder einzublenden.\n\nSchließen kannst du GlassPane ausschließlich über Linksklick auf das Symbol im Infobereich (Pfeil ^ in der Taskleiste).",
                 ForeColor = Theme.TextMuted,
-                Font = new Font("Segoe UI", 8.8f),
+                Font = new Font("Segoe UI", 8.6f),
                 Location = new Point(22, y),
-                Size = new Size(416, 52)
+                Size = new Size(416, 86)
             };
             body.Controls.Add(intro);
-            y += 60;
+            y += 94;
         }
 
         // Toggle hotkey section
         var toggleLabel = new Label
         {
-            Text = "Fenster ein- / ausblenden (Pflicht-Tastenkombi)",
+            Text = "Fenster ein- / ausblenden (Eigene Tastenkombi)",
             ForeColor = Theme.TextPrimary,
             Font = new Font("Segoe UI Semibold", 9.0f),
             Location = new Point(22, y),
@@ -318,37 +301,6 @@ internal sealed class SettingsDialog : Form
         body.Controls.Add(toggleHint);
         y += 26;
 
-        // Quit hotkey section
-        var quitLabel = new Label
-        {
-            Text = "App komplett beenden (Optionale Tastenkombi)",
-            ForeColor = Theme.TextPrimary,
-            Font = new Font("Segoe UI Semibold", 9.0f),
-            Location = new Point(22, y),
-            AutoSize = true
-        };
-        body.Controls.Add(quitLabel);
-        y += 23;
-
-        _quitRecorder = new HotkeyRecorderBox
-        {
-            Location = new Point(22, y),
-            Size = new Size(326, 36),
-            AllowClear = true,
-            Hotkey = _settings.QuitHotkey
-        };
-        body.Controls.Add(_quitRecorder);
-
-        var clearQuitBtn = new ModernButton
-        {
-            Text = "Leeren",
-            Location = new Point(356, y + 1),
-            Size = new Size(82, 34)
-        };
-        clearQuitBtn.Click += (_, _) => _quitRecorder.ClearHotkey();
-        body.Controls.Add(clearQuitBtn);
-        y += 46;
-
         _homeUrlInput = new TextBox
         {
             Text = _settings.HomeUrl,
@@ -372,9 +324,9 @@ internal sealed class SettingsDialog : Form
         {
             var homeLabel = new Label
             {
-                Text = "Startseite",
+                Text = "Startseite (für den Home-Button — die letzte URL wird automatisch gemerkt)",
                 ForeColor = Theme.TextPrimary,
-                Font = new Font("Segoe UI Semibold", 9.0f),
+                Font = new Font("Segoe UI Semibold", 8.8f),
                 Location = new Point(22, y),
                 AutoSize = true
             };
@@ -402,18 +354,18 @@ internal sealed class SettingsDialog : Form
                 BackColor = Theme.Divider
             };
             body.Controls.Add(divider);
-            y += 14;
+            y += 12;
 
-            var profileNote = new Label
+            var trayHint = new Label
             {
-                Text = "Gespeicherte Logins (z. B. Google) bleiben dauerhaft lokal erhalten.",
+                Text = "Tipp: Komplett beenden geht nur per Linksklick auf das GlassPane-Symbol im Infobereich (Pfeil ^ rechts in der Taskleiste).",
                 ForeColor = Theme.TextMuted,
-                Font = new Font("Segoe UI", 8.2f),
+                Font = new Font("Segoe UI", 8.1f),
                 Location = new Point(22, y),
-                AutoSize = true
+                Size = new Size(416, 32)
             };
-            body.Controls.Add(profileNote);
-            y += 24;
+            body.Controls.Add(trayHint);
+            y += 38;
 
             var clearDataBtn = new ModernButton
             {
@@ -437,21 +389,20 @@ internal sealed class SettingsDialog : Form
             };
             body.Controls.Add(clearDataBtn);
 
-            var quitAppBtn = new ModernButton
+            var checkUpdateBtn = new ModernButton
             {
-                Text = "GlassPane beenden",
-                IsDanger = true,
+                Text = "Nach Updates suchen",
                 Location = new Point(236, y),
                 Size = new Size(202, 34)
             };
-            quitAppBtn.Click += (_, _) =>
+            checkUpdateBtn.Click += (_, _) =>
             {
                 DialogResult = DialogResult.Cancel;
                 Close();
-                _onRequestQuit();
+                _onCheckForUpdates();
             };
-            body.Controls.Add(quitAppBtn);
-            y += 44;
+            body.Controls.Add(checkUpdateBtn);
+            y += 42;
         }
 
         _errorLabel = new Label
@@ -460,11 +411,10 @@ internal sealed class SettingsDialog : Form
             ForeColor = Color.FromArgb(245, 128, 134),
             Font = new Font("Segoe UI", 8.3f),
             Location = new Point(22, y),
-            Size = new Size(416, 30)
+            Size = new Size(416, 32)
         };
         body.Controls.Add(_errorLabel);
 
-        // Footer buttons
         var footer = new Panel
         {
             Dock = DockStyle.Bottom,
@@ -509,6 +459,15 @@ internal sealed class SettingsDialog : Form
         };
     }
 
+    private void DragHeader(object? sender, MouseEventArgs e)
+    {
+        if (e.Button == MouseButtons.Left)
+        {
+            NativeMethods.ReleaseCapture();
+            NativeMethods.SendMessage(Handle, NativeMethods.WM_NCLBUTTONDOWN, new IntPtr(NativeMethods.HTCAPTION), IntPtr.Zero);
+        }
+    }
+
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
@@ -518,7 +477,6 @@ internal sealed class SettingsDialog : Form
     private void SaveAndClose()
     {
         var toggle = _toggleRecorder.Hotkey;
-        var quit = _quitRecorder.Hotkey;
 
         if (!toggle.IsSet)
         {
@@ -526,13 +484,7 @@ internal sealed class SettingsDialog : Form
             return;
         }
 
-        if (quit.IsSet && toggle.Matches(quit))
-        {
-            _errorLabel.Text = "Ein-/Ausblenden und Beenden dürfen nicht dieselbe Tastenkombination sein.";
-            return;
-        }
-
-        string? error = _validateAndApplyHotkeys(toggle, quit.IsSet ? quit : null);
+        string? error = _validateAndApplyHotkey(toggle);
         if (!string.IsNullOrEmpty(error))
         {
             _errorLabel.Text = error;
@@ -540,7 +492,6 @@ internal sealed class SettingsDialog : Form
         }
 
         _settings.ToggleHotkey = toggle;
-        _settings.QuitHotkey = quit.IsSet ? quit : new HotkeyConfig();
         _settings.HasCompletedSetup = true;
 
         if (!_isFirstRun)

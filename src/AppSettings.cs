@@ -47,13 +47,6 @@ internal sealed class AppSettings
         KeyCode = (int)Keys.H
     };
 
-    // Optional quit hotkey: Ctrl + Shift + Q
-    public HotkeyConfig QuitHotkey { get; set; } = new()
-    {
-        Modifiers = NativeMethods.MOD_CONTROL | NativeMethods.MOD_SHIFT,
-        KeyCode = (int)Keys.Q
-    };
-
     public int OpacityPercent { get; set; } = 92;
 
     public string HomeUrl { get; set; } = "https://www.google.com";
@@ -113,8 +106,6 @@ internal sealed class AppSettings
             ToggleHotkey.Modifiers = NativeMethods.MOD_CONTROL | NativeMethods.MOD_SHIFT;
             ToggleHotkey.KeyCode = (int)Keys.H;
         }
-
-        QuitHotkey ??= new HotkeyConfig();
     }
 
     public void Save()
