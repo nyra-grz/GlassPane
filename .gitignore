@@ -1,0 +1,8 @@
+src/bin/
+src/obj/
+dist/
+graphify-out/
+.DS_Store
+.vs/
+*.user
+*.suo
